@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import './ConfidenceMeter.css';
 
 export default function ConfidenceMeter({ confidence }) {
@@ -65,3 +65,4 @@ export default function ConfidenceMeter({ confidence }) {
     </div>
   );
 }
+

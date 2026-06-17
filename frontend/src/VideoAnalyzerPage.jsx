@@ -1,11 +1,10 @@
-import React, { useEffect, useRef, useState, useCallback } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 import { Upload, Camera, Mic, MicOff, Image as ImageIcon } from "lucide-react";
 import "./VideoAnalyzer.css";
 
 export default function VideoAnalyzerPage() {
   const [videoFile, setVideoFile] = useState(null);
   const [videoUrl, setVideoUrl] = useState("");
-  const [videoAnalyzing, setVideoAnalyzing] = useState(false);
   const [videoResult, setVideoResult] = useState(null);
   const [videoStatusText, setVideoStatusText] = useState("IDLE");
   const [aiDialogue, setAiDialogue] = useState("");
@@ -13,6 +12,7 @@ export default function VideoAnalyzerPage() {
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [cameraOn, setCameraOn] = useState(false);
   const [micOn, setMicOn] = useState(false);
+  const [audioLevel, setAudioLevel] = useState(0);
   const [timeline, setTimeline] = useState([
     { id: '001', title: "System Initialized", state: "success" },
     { id: '002', title: "Awaiting visual/audio input", state: "active" },
@@ -31,6 +31,9 @@ export default function VideoAnalyzerPage() {
   const processorRef = useRef(null);
   const frameRequestInFlightRef = useRef(false);
   const nextAudioTimeRef = useRef(0);
+  const manualDisconnectRef = useRef(false);
+  const liveNativeAudioRef = useRef(false);
+  const lastHeardAtRef = useRef(0);
   const [lastSpokenSummary, setLastSpokenSummary] = useState("");
 
   useEffect(() => {
@@ -50,7 +53,7 @@ export default function VideoAnalyzerPage() {
     setIsSpeaking(false);
   };
 
-  const speakResponse = (text) => {
+  const speakResponse = useCallback((text) => {
     const cleanText = (text || "").trim();
     if (!cleanText || !("speechSynthesis" in window)) {
       if (!("speechSynthesis" in window)) {
@@ -80,7 +83,7 @@ export default function VideoAnalyzerPage() {
     utterance.onend = () => setIsSpeaking(false);
     utterance.onerror = () => setIsSpeaking(false);
     window.speechSynthesis.speak(utterance);
-  };
+  }, []);
 
   const readApiResponse = async (res) => {
     const contentType = res.headers.get("content-type") || "";
@@ -91,20 +94,19 @@ export default function VideoAnalyzerPage() {
     return { error: text || `Unexpected ${contentType || "unknown"} response.` };
   };
 
-  const applyVideoResult = (data) => {
+  const applyVideoResult = useCallback((data, options = {}) => {
+    const shouldSpeak = options.speak !== false && !liveNativeAudioRef.current;
+    const responseText =
+      data.dialogue ||
+      data.scene_description ||
+      data.gemini_raw_response ||
+      "AI analysis complete.";
+
     setVideoResult(data);
-    setAiDialogue(
-      data.dialogue ||
-      data.scene_description ||
-      data.gemini_raw_response ||
-      "AI analysis complete."
-    );
-    speakResponse(
-      data.dialogue ||
-      data.scene_description ||
-      data.gemini_raw_response ||
-      "AI analysis complete."
-    );
+    setAiDialogue(responseText);
+    if (shouldSpeak) {
+      speakResponse(responseText);
+    }
     setVideoError("");
     setTimeline([
       { id: '001', title: "Frame captured", state: "success" },
@@ -112,7 +114,7 @@ export default function VideoAnalyzerPage() {
       { id: '003', title: `${data.disaster_type || "Scene"} / ${data.severity || "Unknown"}`, state: "active" },
       { id: '004', title: data.risk_level || "Generating recommendations", state: "pending" }
     ]);
-  };
+  }, [speakResponse]);
 
   const getGeminiWebSocketUrl = () => {
     const wsBase = (import.meta.env.VITE_WS_BASE_URL || "").replace(/\/$/, "");
@@ -150,9 +152,11 @@ export default function VideoAnalyzerPage() {
     })
   );
 
-  const stopGeminiLive = () => {
+  const stopGeminiLive = (manual = true) => {
+    manualDisconnectRef.current = manual;
+    liveNativeAudioRef.current = false;
     if (webSocketRef.current) {
-      webSocketRef.current.close();
+      webSocketRef.current.close(1000, manual ? "User stopped Gemini Live" : "Gemini Live cleanup");
       webSocketRef.current = null;
     }
     if (processorRef.current) {
@@ -168,6 +172,7 @@ export default function VideoAnalyzerPage() {
       audioContextRef.current = null;
     }
     setMicOn(false);
+    setAudioLevel(0);
   };
 
   const speakUrdu = (text) => {
@@ -190,7 +195,6 @@ export default function VideoAnalyzerPage() {
   const analyzeVideo = async (fileOverride = null) => {
     const fileToAnalyze = fileOverride || videoFile;
     if (!fileToAnalyze) return;
-    setVideoAnalyzing(true);
     setVideoStatusText("ANALYZING");
     setVideoError("");
     const form = new FormData();
@@ -219,8 +223,6 @@ export default function VideoAnalyzerPage() {
       setAiDialogue("");
       setVideoError(err.message || "Video analysis failed.");
       setVideoStatusText("FAILED");
-    } finally {
-      setVideoAnalyzing(false);
     }
   };
 
@@ -246,11 +248,13 @@ export default function VideoAnalyzerPage() {
       streamRef.current = stream;
       setCameraOn(true);
       setVideoError("");
-      setAiDialogue("Camera online. Capturing frames for Gemini vision analysis...");
+      const readyMessage = 'Camera ready. Say "Hey Commander" when you want AI help.';
+      setAiDialogue(readyMessage);
+      speakResponse(readyMessage);
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
       }
-      setVideoStatusText("PROCESSING");
+      setVideoStatusText("CAMERA READY");
     } catch (err) {
       console.error(err);
       setVideoError(err.message || "Camera permission denied or unavailable.");
@@ -260,25 +264,31 @@ export default function VideoAnalyzerPage() {
 
   const toggleMicrophone = async () => {
     if (micOn) {
-      stopGeminiLive();
+      stopGeminiLive(true);
       return;
     }
 
     try {
       setVideoError("");
       setVideoStatusText("CONNECTING GEMINI");
+      manualDisconnectRef.current = false;
+      liveNativeAudioRef.current = true;
       const wsUrl = getGeminiWebSocketUrl();
       const ws = new WebSocket(wsUrl);
       ws.binaryType = "arraybuffer";
       webSocketRef.current = ws;
 
       ws.onclose = (event) => {
-        if (!micOn && event.code === 1000) return;
+        const stoppedByUser = manualDisconnectRef.current || event.code === 1000;
         setMicOn(false);
+        if (stoppedByUser) {
+          setVideoStatusText("IDLE");
+          return;
+        }
         setVideoStatusText("GEMINI DISCONNECTED");
         setVideoError(
           event.reason ||
-          "Gemini Live disconnected. Check backend terminal logs and GEMINI_API_KEY."
+          `Gemini Live disconnected (${event.code || "unknown"}). Check backend logs, GEMINI_API_KEY, and GEMINI_LIVE_MODEL.`
         );
       };
 
@@ -304,8 +314,12 @@ export default function VideoAnalyzerPage() {
           try {
             const data = JSON.parse(event.data);
             if (data.type === "briefing") {
-              applyVideoResult(data.result);
+              applyVideoResult(data.result, { speak: false });
               setVideoStatusText("COMPLETE");
+            } else if (data.type === "gemini_text" && data.text) {
+              setAiDialogue(data.text);
+              setVideoError("");
+              setVideoStatusText("GEMINI RESPONDING");
             } else if (data.error) {
               setVideoError(data.error);
               setVideoStatusText("FAILED");
@@ -317,8 +331,15 @@ export default function VideoAnalyzerPage() {
       };
 
       await waitForWebSocketOpen(ws);
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true
+        }
+      });
       mediaRecorderRef.current = stream;
+      setVideoStatusText("MIC CONNECTED");
 
       const audioContext = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
       audioContextRef.current = audioContext;
@@ -349,15 +370,25 @@ export default function VideoAnalyzerPage() {
         for (let i = 0; i < u8.length; i += 4096) {
           chunks.push(String.fromCharCode.apply(null, u8.subarray(i, i + 4096)));
         }
+        const rms = Math.sqrt(inputData.reduce((sum, sample) => sum + sample * sample, 0) / inputData.length);
+        setAudioLevel(Math.min(100, Math.round(rms * 400)));
+        if (rms > 0.015) {
+          lastHeardAtRef.current = Date.now();
+          setVideoStatusText("HEARING YOU");
+        }
         const b64 = btoa(chunks.join(''));
-        ws.send(JSON.stringify({ type: "audio", data: b64 }));
+        ws.send(JSON.stringify({
+          type: "audio",
+          data: b64,
+          sampleRate: audioContext.sampleRate || 16000
+        }));
       };
       
       setMicOn(true);
       setVideoStatusText("GEMINI ACTIVE");
     } catch (err) {
       console.error("Gemini Live failed:", err);
-      stopGeminiLive();
+      stopGeminiLive(false);
       setVideoError(err.message || "Microphone or Gemini Live connection failed.");
       setVideoStatusText("FAILED");
     }
@@ -431,7 +462,7 @@ export default function VideoAnalyzerPage() {
           if (!res.ok) {
             throw new Error(data.detail || data.error || `Frame analysis failed with ${res.status}`);
           }
-          applyVideoResult(data);
+          applyVideoResult(data, { speak: false });
           setVideoStatusText(data.gemini_fallback ? "FALLBACK ANALYSIS" : "GEMINI LIVE");
 
           const disaster = data.disaster_type || "آفت";
@@ -452,7 +483,7 @@ export default function VideoAnalyzerPage() {
     }, 6000);
 
     return () => clearInterval(interval);
-  }, [cameraOn, lastSpokenSummary]);
+  }, [cameraOn, lastSpokenSummary, applyVideoResult]);
 
   // Gemini Live Camera 1fps Stream
   useEffect(() => {
@@ -460,6 +491,7 @@ export default function VideoAnalyzerPage() {
 
     const interval = setInterval(() => {
       if (!videoRef.current || !webSocketRef.current || webSocketRef.current.readyState !== WebSocket.OPEN) return;
+      if (Date.now() - lastHeardAtRef.current > 2500) return;
       
       const video = videoRef.current;
       const offscreenCanvas = document.createElement("canvas");
@@ -725,11 +757,12 @@ export default function VideoAnalyzerPage() {
             <div className="va-block-label">VOICE INPUT</div>
             <div className="va-voice-visualizer">
               <div className="bars">
-                {[...Array(30)].map((_, i) => (
-                  <div key={i} className="bar" style={{ height: micOn ? `${Math.random() * 80 + 20}%` : '10%' }}></div>
-                ))}
+                {Array.from({ length: 30 }).map((_, i) => {
+                  const height = micOn ? `${20 + ((i * 37) % 80)}%` : '10%';
+                  return <div key={i} className="bar" style={{ height }}></div>;
+                })}
               </div>
-              <div className="voice-status">Listening... speak now</div>
+              <div className="voice-status">{micOn ? (audioLevel > 5 ? `Hearing you (${audioLevel}%)` : "Mic active - speak louder") : "Voice input is off"}</div>
               <button className="va-mic-btn" onClick={toggleMicrophone}>
                 <Mic size={16} />
               </button>
@@ -755,3 +788,5 @@ export default function VideoAnalyzerPage() {
     </div>
   );
 }
+
+

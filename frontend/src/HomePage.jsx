@@ -1,4 +1,3 @@
-import React from 'react';
 import './HomePage.css';
 import { ArrowRight, Activity, Map, ShieldAlert, Zap } from 'lucide-react';
 
@@ -114,3 +113,4 @@ export default function HomePage({ onLaunch }) {
     </div>
   );
 }
+

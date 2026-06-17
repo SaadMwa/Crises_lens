@@ -1,9 +1,5 @@
-import React, { useState, useEffect, useRef } from "react";
-import { 
-  Bot, Mic, MicOff, Send, Volume2, Upload, Trash2, 
-  Activity, Database, AlertTriangle, CloudRain, Wind, 
-  Thermometer, ShieldAlert, Navigation, User, Map, AlertCircle
-} from "lucide-react";
+import { useState, useEffect, useRef } from "react";
+import { Bot, Send, Upload, Trash2, Activity, AlertTriangle, ShieldAlert, User, Map } from "lucide-react";
 import "./AIAssistant.css";
 
 const SUGGESTIONS = [
@@ -654,3 +650,4 @@ ${analysis.recommended_actions?.map(action => `- ${action}`).join('\n') || 'No a
     </div>
   );
 }
+

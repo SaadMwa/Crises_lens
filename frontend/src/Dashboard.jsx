@@ -2,33 +2,19 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   Shield,
   AlertTriangle,
-  MapPin,
   Users,
   Building2,
   Ambulance,
   HeartPulse,
   LifeBuoy,
   Megaphone,
-  Database,
-  Activity,
   Clock3,
   CheckCircle2,
-  Search,
-  Filter,
-  ChevronDown,
-  ChevronUp,
   Truck,
   Package,
   HandHeart,
   Phone,
   Siren,
-  Bot,
-  Mic,
-  MicOff,
-  Send,
-  Volume2,
-  Video,
-  Upload,
 } from "lucide-react";
 import { Circle, MapContainer, Marker, Popup, TileLayer } from "react-leaflet";
 import L from "leaflet";
@@ -46,20 +32,13 @@ L.Icon.Default.mergeOptions({
 });
 
 const NAV_MODULES = [
-  "Public Monitor",
   "Report Disaster",
   "NGO Command Center",
   "Government Command Center",
-  "Analytics",
-  "Database Explorer",
   "Safety Toolkit",
 ];
 
 const HERO_COPY = {
-  "Public Monitor": {
-    title: "National Situational Awareness",
-    subtitle: "Live incident intelligence stream for citizens, responders, and command staff.",
-  },
   "Report Disaster": {
     title: "AI-Assisted Incident Reporting",
     subtitle: "Collect ground truth quickly and route urgent events to emergency operations.",
@@ -71,14 +50,6 @@ const HERO_COPY = {
   "Government Command Center": {
     title: "1122 Strategic Operations Deck",
     subtitle: "Prioritize high-impact missions and execute cross-agency response plans.",
-  },
-  Analytics: {
-    title: "National Disaster Intelligence Analytics",
-    subtitle: "Track trends, severity patterns, and high-risk regions for proactive planning.",
-  },
-  "Database Explorer": {
-    title: "Incident Database Explorer",
-    subtitle: "Search, filter, and inspect verified records with operational transparency.",
   },
   "Safety Toolkit": {
     title: "Public Safety Readiness Toolkit",
@@ -156,7 +127,7 @@ function StatusChip({ text, tone = "blue" }) {
 }
 
 export default function Dashboard({ defaultRole = "Citizen" }) {
-  const [module, setModule] = useState("Public Monitor");
+  const [module, setModule] = useState("Report Disaster");
   const [role, setRole] = useState(defaultRole);
   const [selectedIncident, setSelectedIncident] = useState(INCIDENTS[0]);
   const [reportForm, setReportForm] = useState({
@@ -166,11 +137,7 @@ export default function Dashboard({ defaultRole = "Citizen" }) {
     photo: null,
   });
   const [aiResult, setAiResult] = useState(null);
-  const [stats, setStats] = useState(null);
   const [apiOps, setApiOps] = useState(null);
-  const [tablePage, setTablePage] = useState(1);
-  const [expandRow, setExpandRow] = useState(null);
-  const [filters, setFilters] = useState({ q: "", disaster: "", priority: "", province: "" });
   const [records, setRecords] = useState({ total: 0, pages: 1, results: [] });
   const [mapLayers, setMapLayers] = useState({
     active: true,
@@ -185,10 +152,6 @@ export default function Dashboard({ defaultRole = "Citizen" }) {
   const hero = HERO_COPY[module];
 
   useEffect(() => {
-    fetch("/api/stats")
-      .then((r) => r.json())
-      .then(setStats)
-      .catch(() => null);
     fetch("/api/status")
       .then((r) => r.json())
       .then(setApiOps)
@@ -196,19 +159,11 @@ export default function Dashboard({ defaultRole = "Citizen" }) {
   }, []);
 
   useEffect(() => {
-    const qp = new URLSearchParams({
-      page: String(tablePage),
-      limit: "8",
-      ...(filters.q ? { q: filters.q } : {}),
-      ...(filters.disaster ? { disaster_type: filters.disaster } : {}),
-      ...(filters.priority ? { priority: filters.priority } : {}),
-      ...(filters.province ? { province: filters.province } : {}),
-    });
-    fetch(`/api/incidents?${qp.toString()}`)
+    fetch('/api/incidents?page=1&limit=8')
       .then((r) => r.json())
       .then(setRecords)
       .catch(() => setRecords({ total: 0, pages: 1, results: [] }));
-  }, [tablePage, filters]);
+  }, []);
 
   const threatLevel = useMemo(() => {
     const sev = selectedIncident?.severity || "Low";
@@ -467,83 +422,6 @@ export default function Dashboard({ defaultRole = "Citizen" }) {
           </article>
         </section>
 
-        <section className="dual-grid">
-          <article className="glass">
-            <h3>Database Explorer (Officer)</h3>
-            <div className="filters">
-              <label><Search size={14} /><input placeholder="Search incidents..." value={filters.q} onChange={(e) => setFilters((s) => ({ ...s, q: e.target.value }))} /></label>
-              <select value={filters.disaster} onChange={(e) => setFilters((s) => ({ ...s, disaster: e.target.value }))}>
-                <option value="">Disaster Type</option><option>Flood</option><option>Earthquake</option><option>Landslide</option>
-              </select>
-              <select value={filters.priority} onChange={(e) => setFilters((s) => ({ ...s, priority: e.target.value }))}>
-                <option value="">Priority</option><option>Critical</option><option>High</option><option>Medium</option><option>Low</option>
-              </select>
-              <select value={filters.province} onChange={(e) => setFilters((s) => ({ ...s, province: e.target.value }))}>
-                <option value="">Province</option><option>KPK</option><option>Punjab</option><option>Sindh</option><option>Balochistan</option>
-              </select>
-            </div>
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>ID</th><th>Type</th><th>Priority</th><th>Province</th><th />
-                  </tr>
-                </thead>
-                <tbody>
-                  {records.results.map((row, i) => {
-                    const id = `${row.label}-${i + 1}`;
-                    const isOpen = expandRow === id;
-                    return (
-                      <React.Fragment key={id}>
-                        <tr>
-                          <td>{id}</td>
-                          <td>{row.label}</td>
-                          <td>{row.priority}</td>
-                          <td>{row.province}</td>
-                          <td>
-                            <button className="icon-btn" onClick={() => setExpandRow(isOpen ? null : id)}>{isOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}</button>
-                          </td>
-                        </tr>
-                        {isOpen && (
-                          <tr className="expand-row">
-                            <td colSpan={5}>
-                              <p><b>Location:</b> {row.location}</p>
-                              <p><b>Report:</b> {row.text}</p>
-                            </td>
-                          </tr>
-                        )}
-                      </React.Fragment>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-            <div className="pager">
-              <button onClick={() => setTablePage((p) => Math.max(1, p - 1))}>Prev</button>
-              <span>Page {tablePage}</span>
-              <button onClick={() => setTablePage((p) => (p < records.pages ? p + 1 : p))}>Next</button>
-            </div>
-          </article>
-
-          <article className="glass">
-            <h3>Analytics Center</h3>
-            <div className="analytics-grid">
-              <div>
-                <h4>Reports by Disaster Type</h4>
-                {(stats?.by_type ? Object.entries(stats.by_type) : []).map(([k, v]) => (
-                  <div key={k} className="bar-row"><span>{k}</span><div><i style={{ width: `${Math.min(100, v / 10)}%` }} /></div><b>{v}</b></div>
-                ))}
-              </div>
-              <div>
-                <h4>Reports by Priority</h4>
-                {(stats?.by_priority ? Object.entries(stats.by_priority) : []).map(([k, v]) => (
-                  <div key={k} className="bar-row"><span>{k}</span><div><i style={{ width: `${Math.min(100, v / 10)}%` }} /></div><b>{v}</b></div>
-                ))}
-              </div>
-            </div>
-            <p className="muted">Additional infographics: Incident trends over time, severity distribution, and high-risk region heatmap can be connected to chart components from your preferred charting library.</p>
-          </article>
-        </section>
 
         <section className="triple-grid">
           <article className="glass">
@@ -582,3 +460,6 @@ export default function Dashboard({ defaultRole = "Citizen" }) {
     </div>
   );
 }
+
+
+

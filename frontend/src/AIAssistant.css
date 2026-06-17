@@ -408,3 +408,114 @@ body,
   text-align: center;
   margin-top: 0.5rem;
 }
+
+@media (max-width: 768px) {
+  .ai-page-wrapper { height: auto; min-height: 100vh; overflow: visible; }
+  .ai-content { min-height: 100vh; padding: 5rem 0.75rem 1rem; overflow: visible; }
+  .ai-main-chat { min-height: calc(100vh - 6rem); }
+  .ai-chat-header { align-items: flex-start; gap: 0.75rem; }
+  .ai-header-text h1 { font-size: 1.15rem; }
+  .ai-header-text p { font-size: 0.8rem; }
+  .ai-online-badge { display: none; }
+  .ai-messages-container { min-height: 45vh; padding-right: 0; }
+  .ai-msg-bubble { max-width: calc(100vw - 5rem); font-size: 0.9rem; }
+  .ai-grid-features { grid-template-columns: 1fr; }
+  .ai-chips-container { display: grid; grid-template-columns: 1fr; }
+  .ai-chip { min-height: 44px; white-space: normal; text-align: left; }
+  .ai-input-area { align-items: stretch; gap: 0.5rem; }
+  .ai-input-area textarea { min-height: 44px; font-size: 1rem; }
+  .ai-send-btn, .ai-input-area > button { min-width: 44px; min-height: 44px; }
+}
+
+@media (max-width: 480px) {
+  .ai-content { padding-left: 0.5rem; padding-right: 0.5rem; }
+  .ai-msg-avatar { display: none; }
+  .ai-msg-bubble { max-width: 100%; }
+  .ai-input-area { flex-wrap: wrap; }
+  .ai-input-area textarea { flex-basis: 100%; order: -1; }
+}
+
+/* Navbar-aware responsive layout repair */
+.ai-page-wrapper {
+  min-height: 100vh;
+  height: auto;
+  overflow: hidden;
+  padding-top: var(--app-navbar-height, 104px);
+}
+
+.ai-content {
+  min-height: calc(100vh - var(--app-navbar-height, 104px));
+  height: calc(100vh - var(--app-navbar-height, 104px));
+  max-width: 1500px;
+  padding: 1.25rem 1.75rem 1rem;
+  align-items: stretch;
+}
+
+.ai-main-chat {
+  min-width: 0;
+}
+
+.ai-chat-header {
+  flex-shrink: 0;
+}
+
+.ai-messages-container {
+  min-height: 0;
+}
+
+.ai-msg-bubble {
+  max-width: min(52rem, 100%);
+}
+
+.ai-chips-container {
+  flex-shrink: 0;
+  justify-content: center;
+}
+
+.ai-input-area {
+  flex-shrink: 0;
+}
+
+@media (max-width: 1024px) {
+  .ai-page-wrapper {
+    overflow: visible;
+  }
+
+  .ai-content {
+    height: auto;
+    min-height: calc(100vh - var(--app-navbar-height, 82px));
+    padding: 1rem;
+  }
+
+  .ai-main-chat {
+    min-height: calc(100vh - var(--app-navbar-height, 82px) - 2rem);
+  }
+}
+
+@media (max-width: 768px) {
+  .ai-page-wrapper {
+    padding-top: var(--app-navbar-height, 72px);
+  }
+
+  .ai-content {
+    padding: 0.75rem;
+    min-height: calc(100vh - var(--app-navbar-height, 72px));
+  }
+
+  .ai-main-chat {
+    min-height: calc(100vh - var(--app-navbar-height, 72px) - 1.5rem);
+  }
+
+  .ai-chat-header {
+    margin-bottom: 0.75rem;
+    padding: 0.85rem;
+  }
+
+  .ai-messages-container {
+    min-height: 42vh;
+  }
+
+  .ai-chips-container {
+    justify-content: stretch;
+  }
+}

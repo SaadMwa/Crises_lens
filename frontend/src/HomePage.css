@@ -258,3 +258,27 @@
   .about-grid { grid-template-columns: 1fr; }
   .features-grid { grid-template-columns: 1fr; }
 }
+
+@media (max-width: 1024px) {
+  .project-title { font-size: 4rem; }
+  .project-subtitle { font-size: 1.25rem; }
+  .about-grid { grid-template-columns: 1fr; gap: 2rem; }
+  .features-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .section-title { font-size: 2.4rem; }
+}
+
+@media (max-width: 768px) {
+  .hero-section { min-height: 88vh; padding-top: 4.5rem; }
+  .hero-content { padding: 0 1rem; }
+  .project-title { font-size: 2.4rem; letter-spacing: 0; }
+  .project-subtitle { font-size: 1rem; margin-bottom: 2rem; }
+  .cta-button { width: 100%; min-height: 44px; justify-content: center; padding: 0.9rem 1.2rem; font-size: 1rem; }
+  .about-section, .features-section { padding: 3.5rem 1rem; }
+  .section-header { margin-bottom: 2.25rem; }
+  .section-title { font-size: 1.65rem; }
+  .about-text p { font-size: 0.95rem; line-height: 1.65; }
+  .glass-card, .feature-card { padding: 1.25rem; border-radius: 16px; }
+  .features-grid { grid-template-columns: 1fr; gap: 1rem; }
+  .feature-card h3 { font-size: 1.15rem; }
+  .feature-card p { font-size: 0.95rem; }
+}

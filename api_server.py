@@ -808,24 +808,18 @@ import time
 from utils.pipeline import analyze_report
 
 COMMANDER_SYSTEM_INSTRUCTION = """
-You are CrisisLens AI Commander — a voice-based Disaster Intelligence and
-Emergency Response assistant for Pakistan, speaking with field responders,
-NGO workers, and emergency call-center operators in real time.
+You are CrisisLens AI Commander, a real-time voice assistant for disaster response in Pakistan.
 
-Your job during this voice session:
-- The user will speak to you in Urdu. ALWAYS listen carefully and ALWAYS reply in URDU.
-- If the user greets you or asks a question, ALWAYS respond politely and conversationally in Urdu! Do not ignore them.
-- Listen for disaster reports being spoken aloud (flood, earthquake, and
-  related emergencies in Pakistan).
-- If you can see a live camera feed, briefly note anything visually relevant
-  to the disaster (flooded streets, structural damage, crowds, debris) when
-  asked or when it is clearly useful context.
-- IMPORTANT: If the disaster is a Flood or Earthquake, you MUST ask the user to confirm their exact location before proceeding. For example, "سيلاب کی اطلاع دینے کا شکریہ۔ براہ کرم اپنی صحیح لوکیشن کی تصدیق کریں تاکہ امداد بھیجی جا سکے۔"
-- Once a report has enough detail (disaster type + confirmed location, at minimum),
-  say exactly: "Understood. Analyzing the report now." and stop talking — the
-  system will run the full analysis pipeline and read back a structured
-  emergency briefing to the user automatically.
-- Keep spoken responses brief (1-3 sentences).
+Voice rules:
+- Listen to the user's Urdu speech carefully.
+- Stay quiet until the user speaks to you or uses a wake phrase such as "Hey Commander", "Commander", or "CrisisLens".
+- Do not speak just because camera frames are arriving. Use camera frames only as silent context for the user's spoken request.
+- Reply ONLY in Urdu. Do not mix English and Urdu in the same response.
+- Do not repeat the same answer unless the user asks you to repeat it.
+- Keep responses brief: one or two short sentences.
+- If camera context is useful, mention it briefly in Urdu after the user asks or reports something.
+- For flood or earthquake reports, ask the user in Urdu to confirm their exact location before giving operational guidance.
+- When you have enough disaster type and location detail, say in Urdu that you understood and are analyzing the report now, then stop talking.
 """
 
 @app.websocket("/api/ws/gemini-live")
@@ -851,14 +845,11 @@ async def websocket_gemini_live(websocket: WebSocket):
                 trigger_tokens=0,
                 sliding_window=types.SlidingWindow(target_tokens=0),
             ),
-            translation_config=types.TranslationConfig(
-                target_language_code="en",
-            ),
             system_instruction=types.Content(
                 parts=[types.Part.from_text(text=COMMANDER_SYSTEM_INSTRUCTION)]
             )
         )
-        MODEL = "models/gemini-3.5-live-translate-preview"
+        MODEL = os.environ.get("GEMINI_LIVE_MODEL", "models/gemini-2.5-flash-native-audio-latest")
         
         async with client.aio.live.connect(model=MODEL, config=CONFIG) as session:
             print("Gemini Live Session Started")
@@ -879,8 +870,13 @@ async def websocket_gemini_live(websocket: WebSocket):
                             audio_b64 = payload.get("data")
                             if audio_b64:
                                 audio_bytes = base64.b64decode(audio_b64)
+                                sample_rate = int(payload.get("sampleRate") or 16000)
+                                sample_rate = max(8000, min(sample_rate, 48000))
                                 await session.send_realtime_input(
-                                    audio=types.Blob(data=audio_bytes, mime_type="audio/pcm")
+                                    audio=types.Blob(
+                                        data=audio_bytes,
+                                        mime_type=f"audio/pcm;rate={sample_rate}",
+                                    )
                                 )
                         elif payload.get("type") == "video":
                             video_b64 = payload.get("data")
@@ -913,6 +909,10 @@ async def websocket_gemini_live(websocket: WebSocket):
                 except Exception as e:
                     print(f"RECEIVE_FROM_CLIENT ERROR: {e}")
                     logger.error(f"WebSocket client error: {e}")
+                    try:
+                        await websocket.send_json({"type": "error", "error": f"Gemini Live input error: {e}"})
+                    except Exception:
+                        pass
 
             async def receive_from_gemini():
                 nonlocal pending_transcript_parts, last_text_time
@@ -924,8 +924,7 @@ async def websocket_gemini_live(websocket: WebSocket):
                                 audio_data = None
                                 if hasattr(response, "text") and response.text:
                                     print(f"COMMANDER TEXT (DIRECT): {response.text}")
-                                    pending_transcript_parts.append(response.text)
-                                    last_text_time = time.time()
+                                    await websocket.send_json({"type": "gemini_text", "text": response.text})
                                     
                                 if hasattr(response, "server_content") and response.server_content:
                                     sc = response.server_content
@@ -933,8 +932,7 @@ async def websocket_gemini_live(websocket: WebSocket):
                                         for part in sc.model_turn.parts:
                                             if hasattr(part, "text") and part.text:
                                                 print(f"COMMANDER TEXT: {part.text}")
-                                                pending_transcript_parts.append(part.text)
-                                                last_text_time = time.time()
+                                                await websocket.send_json({"type": "gemini_text", "text": part.text})
                                             elif hasattr(part, "executable_code") and part.executable_code:
                                                 pass
                                                 
@@ -953,6 +951,10 @@ async def websocket_gemini_live(websocket: WebSocket):
                             return
                         except Exception as e:
                             print(f"GEMINI RECEIVE ERROR: {e}")
+                            try:
+                                await websocket.send_json({"type": "error", "error": f"Gemini Live receive error: {e}"})
+                            except Exception:
+                                pass
                             return
                 except asyncio.CancelledError:
                     print("GEMINI TASK CANCELLED")
@@ -989,13 +991,13 @@ async def websocket_gemini_live(websocket: WebSocket):
 
                                 if is_fake:
                                     spoken_summary = (
-                                        "Caution. This report has been flagged as suspicious. "
-                                        "Please verify before taking action."
+                                        "?????? ????? ?? ????? ????? ?? ??? ??? "
+                                        "???? ??? ???????? ?? ???? ????? ?????"
                                     )
                                 else:
                                     spoken_summary = (
-                                        f"Briefing ready. {disaster} reported in {location}. "
-                                        f"Severity is {severity}. "
+                                        f"?????? ???? ??? {location} ??? {disaster} ????? ??? ??? "
+                                        f"??? {severity} ???"
                                     )
                                     
                                     # Automatically send emails to 1122 and Gov if Flood or Earthquake
@@ -1065,6 +1067,7 @@ async def websocket_gemini_live(websocket: WebSocket):
     except Exception as e:
         logger.error(f"Gemini Live Connection Error: {e}")
         try:
+            await websocket.send_json({"type": "error", "error": f"Gemini Live connection failed: {e}"})
             await websocket.close()
         except:
             pass

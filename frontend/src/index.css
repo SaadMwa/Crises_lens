@@ -1065,18 +1065,6 @@ body {
   cursor: not-allowed;
 }
 
-/* --- Analytics Tab --- */
-.analytics-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 1.5rem;
-}
-
-@media (max-width: 768px) {
-  .analytics-grid {
-    grid-template-columns: 1fr;
-  }
-}
 
 .chart-card {
   background-color: var(--bg-card);
@@ -1153,3 +1141,4 @@ body {
   font-weight: 700;
   color: var(--text-primary);
 }
+
