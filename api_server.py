@@ -23,6 +23,7 @@ import os
 import json
 import logging
 import base64
+import asyncio
 from datetime import datetime
 from fastapi import FastAPI, HTTPException, Query, UploadFile, File, Form, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -38,6 +39,24 @@ load_dotenv()
 
 grok_key = os.environ.get("GROK_API_KEY") or os.environ.get("GROQ_API_KEY")
 gemini_relief_agent = None
+
+PLACEHOLDER_KEYS = {
+    "",
+    "YOUR_GEMINI_API_KEY",
+    "your_gemini_api_key",
+    "your_gemini_api_key_here",
+    "GEMINI_API_KEY",
+    "YOUR_API_KEY",
+}
+
+
+def _get_valid_gemini_api_key():
+    key = (os.environ.get("GEMINI_API_KEY") or "").strip()
+    if key in PLACEHOLDER_KEYS or key.lower() in PLACEHOLDER_KEYS:
+        return None
+    return key
+
+
 try:
     import utils.gemini_relief_agent as gemini_relief_agent
 except Exception as e:
@@ -479,41 +498,43 @@ async def analyze_video_frame(
     source: str = Form("upload"),
 ):
     content = await frame.read()
-    filename = (frame.filename or "frame").lower()
-    size_kb = max(1, len(content) // 1024)
+    if not content:
+        raise HTTPException(status_code=400, detail="Video frame is empty")
 
-    if "flood" in filename or "water" in filename:
-        disaster_type = "Flood"
-        objects = ["Water overflow", "Vehicles submerged", "People stranded"]
-    elif "fire" in filename or "smoke" in filename:
-        disaster_type = "Wildfire"
-        objects = ["Smoke plume", "Active flame zones", "Evacuation traffic"]
-    elif "land" in filename or "slide" in filename:
-        disaster_type = "Landslide"
-        objects = ["Debris movement", "Blocked roadway", "Slope instability"]
-    else:
-        disaster_type = "Flood" if size_kb % 2 == 0 else "Earthquake"
-        objects = ["Crowd movement", "Road disruption", "Risk markers"]
+    media_type = frame.content_type or "image/jpeg"
+    image_b64 = base64.b64encode(content).decode("utf-8")
+    try:
+        analysis = await asyncio.wait_for(
+            asyncio.to_thread(_analyze_image_with_gemini, image_b64, media_type),
+            timeout=25,
+        )
+    except asyncio.TimeoutError:
+        logger.error("Gemini video frame analysis timed out")
+        analysis = _analyze_image_fallback(image_b64)
+        analysis["raw_response"] = "Fallback analysis - Gemini request timed out"
 
-    severity = "Critical" if size_kb > 1500 else "High" if size_kb > 400 else "Moderate"
-    confidence = 0.92 if severity == "Critical" else 0.87 if severity == "High" else 0.76
+    disaster_type = analysis.get("disaster_type", "Unknown")
+    severity = analysis.get("severity_label", "Moderate")
+    confidence = max(0, min(1, float(analysis.get("confidence", 50)) / 100))
     risk_level = "High Risk Zone" if severity in ("Critical", "High") else "Monitor Closely"
-    timeline = [
-        "Frame 1 -> Water/scene variation detected",
-        "Frame 2 -> Road access constraints identified",
-        "Frame 3 -> Potential stranded population patterns",
-        "Frame 4 -> Priority response corridor suggested",
-    ]
+    observations = analysis.get("observations") or ["Visual frame received for disaster assessment"]
+    risks = analysis.get("risks") or ["Risk level requires continued monitoring"]
+    actions = analysis.get("recommended_actions") or ["Continue visual monitoring", "Verify with field teams"]
 
     result = {
         "disaster_type": disaster_type,
         "confidence": confidence,
         "severity": severity,
-        "scene_description": f"{disaster_type} indicators detected from {source} feed ({frame.filename}).",
+        "scene_description": f"{disaster_type} assessment from {source} feed: {' '.join(observations[:2])}",
         "risk_level": risk_level,
-        "objects_detected": objects,
-        "overlay_tags": [f"{disaster_type} Detected", risk_level, "Evacuation Needed" if severity != "Moderate" else "Assessment Needed"],
-        "timeline": timeline,
+        "objects_detected": observations[:4],
+        "overlay_tags": [f"{disaster_type} Detected", risk_level, actions[0] if actions else "Assessment Needed"],
+        "timeline": [f"Observation: {item}" for item in observations[:3]]
+        + [f"Risk: {item}" for item in risks[:2]]
+        + [f"Action: {item}" for item in actions[:2]],
+        "dialogue": f"{disaster_type} detected. Severity is {severity}. {actions[0] if actions else 'Continue monitoring.'}",
+        "gemini_raw_response": analysis.get("raw_response", ""),
+        "gemini_fallback": "Fallback analysis" in analysis.get("raw_response", ""),
         "inference_ms": 680 if severity == "Critical" else 520,
     }
     recent_video_events.append({**result, "timestamp": datetime.utcnow().isoformat()})
@@ -579,20 +600,13 @@ def _analyze_image_with_gemini(image_b64: str, media_type: str) -> dict:
     Analyze image using Gemini API to assess disaster severity.
     """
     try:
-        # Check if Gemini client is available
-        # pyrefly: ignore [missing-import]
-        import google.generativeai as genai
-        # pyrefly: ignore [missing-import]
-        from google.generativeai.types import HarmCategory, HarmBlockThreshold
-        
-        gemini_api_key = os.environ.get("GEMINI_API_KEY")
+        import requests
+
+        gemini_api_key = _get_valid_gemini_api_key()
         if not gemini_api_key:
-            logger.warning("GEMINI_API_KEY not set, using fallback analysis")
+            logger.warning("GEMINI_API_KEY missing or placeholder, using fallback analysis")
             return _analyze_image_fallback(image_b64)
-        
-        genai.configure(api_key=gemini_api_key)
-        model = genai.GenerativeModel("gemini-2.0-flash")
-        
+
         prompt = """You are a disaster assessment expert. Analyze this image and provide a structured assessment:
 
 1. **Disaster Type**: Identify the type of disaster (Flood, Earthquake, Landslide, Fire, etc.) or if no disaster is visible
@@ -614,29 +628,44 @@ CONFIDENCE: [0-100]
 OBSERVATIONS: [bullet points]
 RISKS: [bullet points]
 ACTIONS: [bullet points]"""
-        
-        image_data = {
-            "mime_type": media_type,
-            "data": image_b64
-        }
-        
-        response = model.generate_content(
-            [prompt, image_data],
-            safety_settings={
-                HarmCategory.HARM_CATEGORY_UNSPECIFIED: HarmBlockThreshold.BLOCK_NONE,
-                HarmCategory.HARM_CATEGORY_HATE_SPEECH: HarmBlockThreshold.BLOCK_NONE,
-                HarmCategory.HARM_CATEGORY_HARASSMENT: HarmBlockThreshold.BLOCK_NONE,
-                HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT: HarmBlockThreshold.BLOCK_NONE,
-                HarmCategory.HARM_CATEGORY_SEXUALLY_EXPLICIT: HarmBlockThreshold.BLOCK_NONE,
-            }
+
+        endpoint = (
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            "gemini-2.0-flash:generateContent"
         )
-        
-        result_text = response.text
+        response = requests.post(
+            endpoint,
+            params={"key": gemini_api_key},
+            json={
+                "contents": [
+                    {
+                        "role": "user",
+                        "parts": [
+                            {"text": prompt},
+                            {
+                                "inline_data": {
+                                    "mime_type": media_type,
+                                    "data": image_b64,
+                                }
+                            },
+                        ],
+                    }
+                ]
+            },
+            timeout=20,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        result_text = "".join(
+            part.get("text", "")
+            for part in payload.get("candidates", [{}])[0]
+            .get("content", {})
+            .get("parts", [])
+        ).strip()
+        if not result_text:
+            raise ValueError("Gemini returned no text for image analysis")
         return _parse_gemini_response(result_text)
-    
-    except ImportError:
-        logger.warning("google.generativeai not installed, using fallback analysis")
-        return _analyze_image_fallback(image_b64)
+
     except Exception as e:
         logger.error(f"Gemini image analysis failed: {e}")
         return _analyze_image_fallback(image_b64)
@@ -775,7 +804,6 @@ async def analyze_voice(audio: UploadFile = File(...)):
             "analysis": None
         }
 
-import asyncio
 import time
 from utils.pipeline import analyze_report
 
@@ -804,9 +832,9 @@ Your job during this voice session:
 async def websocket_gemini_live(websocket: WebSocket):
     await websocket.accept()
     
-    gemini_api_key = os.environ.get("GEMINI_API_KEY")
+    gemini_api_key = _get_valid_gemini_api_key()
     if not gemini_api_key:
-        await websocket.send_json({"error": "GEMINI_API_KEY not set"})
+        await websocket.send_json({"error": "GEMINI_API_KEY is missing or still set to the placeholder value."})
         await websocket.close()
         return
 

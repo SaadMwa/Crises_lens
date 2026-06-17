@@ -15,6 +15,20 @@ const SUGGESTIONS = [
   "Symptoms of waterborne diseases?"
 ];
 
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
+
+const readApiResponse = async (res) => {
+  const contentType = res.headers.get("content-type") || "";
+  if (contentType.includes("application/json")) {
+    return res.json();
+  }
+
+  const text = await res.text();
+  return {
+    error: text || `Unexpected ${contentType || "unknown"} response from assistant service.`
+  };
+};
+
 const ParticlesOverlay = () => {
   const canvasRef = useRef(null);
 
@@ -103,7 +117,7 @@ export default function AIAssistantPage() {
     setChatLoading(true);
     
     try {
-      const res = await fetch("/api/chat", {
+      const res = await fetch(`${API_BASE_URL}/api/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -111,15 +125,16 @@ export default function AIAssistantPage() {
           context: "incidents + stats + status + recent reports"
         }),
       });
-      const data = await res.json();
+      const data = await readApiResponse(res);
       const assistantText = res.ok
         ? data.response || data.answer || "Unable to generate response."
-        : data.error || "Assistant service returned an error.";
+        : data.error || data.detail || `Assistant service returned ${res.status}.`;
       setChatMessages((prev) => [
         ...prev,
         { role: "assistant", text: assistantText }
       ]);
-    } catch {
+    } catch (err) {
+      console.error("AI chat request failed:", err);
       setChatMessages((prev) => [
         ...prev,
         { role: "assistant", text: "Assistant is temporarily unavailable. Please retry in a moment." }

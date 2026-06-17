@@ -1,1 +1,9 @@
-[]
+[
+    {
+        "disaster": "Flood",
+        "location": "Swat, KPK",
+        "severity": "Medium",
+        "authenticity": "Likely Real",
+        "report": "Heavy flooding in Swat district after rains."
+    }
+]
